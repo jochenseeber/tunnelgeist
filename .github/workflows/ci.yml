@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  # Branch pushes and pull requests run CI directly. Tag pushes do not (the
+  # branches filter excludes tags): the Release workflow runs CI through
+  # workflow_call and gates the build on it, so a tag would otherwise run it
+  # twice.
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_call:
+
+# CI only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  # CI tests the oldest Crystal the shard supports: the version of shard.yml's
+  # `crystal: ">= X.Y.Z"`. It is exposed as an output because a job's `with:`
+  # is evaluated before its steps run.
+  crystal-version:
+    name: Resolve Crystal version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        run: |
+          set -euo pipefail
+          v=$(ruby -r yaml -e 'c = YAML.load_file("shard.yml").fetch("crystal").to_s; m = c.match(/\A>=\s*(\d+\.\d+\.\d+)\z/) or abort %(shard.yml: crystal must be ">= X.Y.Z" to name the version CI installs, not #{c.inspect}); puts m[1]')
+          test -n "$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Crystal version: $v"
+
+  # tunnelgeist builds and runs on macOS only (its sources skip themselves
+  # elsewhere), so every job runs on a macOS runner and through rake, as on a
+  # developer's machine.
+  lint:
+    name: Lint
+    runs-on: macos-15
+    needs: crystal-version
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: ${{ needs.crystal-version.outputs.version }}
+
+      - uses: actions/cache@v6
+        with:
+          path: lib
+          key: macos-${{ needs.crystal-version.outputs.version }}-${{ hashFiles('shard.lock') }}
+          restore-keys: |
+            macos-${{ needs.crystal-version.outputs.version }}-
+
+      - name: Install dependencies
+        run: shards install
+
+      # lint:spelling runs cspell over the tracked files.
+      - name: Install cspell
+        run: npm install --global cspell@10.4.0
+
+      - name: Check formatting
+        run: rake 'format[check]'
+
+      - name: Lint
+        env:
+          NO_COLOR: "1"
+        run: rake lint
+
+      # A change that breaks `crystal docs` fails CI instead of the release.
+      - name: Build the API docs
+        run: rake docs
+
+  test:
+    name: Test (macOS arm64)
+    runs-on: macos-15
+    needs: [crystal-version, lint]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: ${{ needs.crystal-version.outputs.version }}
+
+      - uses: actions/cache@v6
+        with:
+          path: lib
+          key: macos-${{ needs.crystal-version.outputs.version }}-${{ hashFiles('shard.lock') }}
+          restore-keys: |
+            macos-${{ needs.crystal-version.outputs.version }}-
+
+      - name: Install dependencies
+        run: shards install
+
+      - name: Run unit tests
+        run: rake spec
+
+      # The tests that need the root daemon and real utun devices
+      # (rake exercise) are not run here; they start the daemon under sudo.
+      - name: Run integration tests
+        run: rake test

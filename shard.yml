@@ -1,0 +1,24 @@
+name: tunnelgeist
+version: 0.1.0-dev
+license: MIT
+description: A root helper that creates and configures utun devices for unprivileged programs on macOS
+
+authors:
+  - Jochen Seeber
+
+repository: https://github.com/jochenseeber/tunnelgeist
+documentation: https://jochenseeber.github.io/tunnelgeist/
+
+crystal: ">= 1.22.3"
+
+targets:
+  tunnelgeist:
+    main: src/bin/tunnelgeist.cr
+
+development_dependencies:
+  microtest:
+    github: jochenseeber/microtest
+    branch: develop
+  ameba:
+    github: crystal-ameba/ameba
+    version: ~> 1.7
